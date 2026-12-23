@@ -6,12 +6,16 @@ const ADMIN_TOKEN = 'admin_token';
 const USER_COOKIE = 'customer_user';
 /** Legacy cookie shared by older admin/customer flows */
 const LEGACY_TOKEN = 'token';
+/** Match backend ACCESS_TOKEN_EXPIRE_MINUTES / REFRESH_TOKEN_EXPIRE_DAYS */
+const AUTH_COOKIE_DAYS = 30;
+
+const cookieOpts = { expires: AUTH_COOKIE_DAYS, sameSite: 'Lax', secure: false };
 
 export const authService = {
   async adminLogin(username, password) {
     const data = await apiClient.post('/admin/login', { username, password });
     if (data?.access_token) {
-      Cookies.set(ADMIN_TOKEN, data.access_token, { expires: 7 });
+      Cookies.set(ADMIN_TOKEN, data.access_token, cookieOpts);
       Cookies.remove(LEGACY_TOKEN);
     }
     return data;
@@ -24,11 +28,11 @@ export const authService = {
   async verifyOtp(phone, otp, name = '', mode = 'signin') {
     const data = await apiClient.post('/otp/verify', { phone, otp, name, mode });
     if (data?.access_token) {
-      Cookies.set(CUSTOMER_TOKEN, data.access_token, { expires: 7 });
+      Cookies.set(CUSTOMER_TOKEN, data.access_token, cookieOpts);
       Cookies.remove(LEGACY_TOKEN);
     }
     if (data?.user) {
-      Cookies.set(USER_COOKIE, JSON.stringify(data.user), { expires: 7 });
+      Cookies.set(USER_COOKIE, JSON.stringify(data.user), cookieOpts);
     }
     return data;
   },
@@ -36,7 +40,7 @@ export const authService = {
   async getProfile() {
     const user = await apiClient.get('/auth/me');
     if (user) {
-      Cookies.set(USER_COOKIE, JSON.stringify(user), { expires: 7 });
+      Cookies.set(USER_COOKIE, JSON.stringify(user), cookieOpts);
     }
     return user;
   },
@@ -44,7 +48,7 @@ export const authService = {
   async updateProfile(payload) {
     const user = await apiClient.put('/auth/profile', payload);
     if (user) {
-      Cookies.set(USER_COOKIE, JSON.stringify(user), { expires: 7 });
+      Cookies.set(USER_COOKIE, JSON.stringify(user), cookieOpts);
     }
     return user;
   },

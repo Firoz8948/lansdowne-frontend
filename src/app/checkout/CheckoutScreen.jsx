@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Minus, Plus, Trash2 } from 'lucide-react';
+import { ChevronLeft, Minus, Plus, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import Header from '@/components/Header/Header';
 import Footer from '@/components/Footer/Footer';
@@ -60,6 +60,8 @@ const formatAddressLines = (addr) => [
   [addr.city, addr.state].filter(Boolean).join(', ') + (addr.pincode ? ` - ${addr.pincode}` : ''),
 ].filter(Boolean);
 
+const STEP_LABELS = ['Contact', 'Location', 'Address', 'Review'];
+
 export default function CheckoutScreen() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -68,7 +70,6 @@ export default function CheckoutScreen() {
 
   const [form, setForm] = useState(emptyForm);
   const [savedAddress, setSavedAddress] = useState(null);
-  const [useSavedAddress, setUseSavedAddress] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('prepaid');
   const [promoCode, setPromoCode] = useState('');
   const [showPromoField, setShowPromoField] = useState(false);
@@ -80,6 +81,8 @@ export default function CheckoutScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [paymentConfig, setPaymentConfig] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [step, setStep] = useState(1);
+  const [pinLookupHint, setPinLookupHint] = useState('');
 
   const paymentFailed = searchParams.get('payment') === 'failed';
   const failReason = searchParams.get('reason');
@@ -93,7 +96,6 @@ export default function CheckoutScreen() {
     const applyProfile = (profile, keepEmail) => {
       const saved = addressFromProfile(profile);
       setSavedAddress(saved);
-      setUseSavedAddress(Boolean(saved));
       setForm((prev) => ({
         ...prev,
         name: profile?.name || prev.name,
@@ -137,13 +139,29 @@ export default function CheckoutScreen() {
 
   const selectSavedAddress = () => {
     if (!savedAddress) return;
-    setUseSavedAddress(true);
     setForm((prev) => ({ ...prev, ...savedAddress }));
+    setPinLookupHint('');
+    setStep(4);
   };
 
   const startNewAddress = () => {
-    setUseSavedAddress(false);
     setForm((prev) => ({ ...prev, ...emptyAddress }));
+    setPinLookupHint('');
+  };
+
+  const goNext = () => {
+    if (step === 1 && !validateStep1()) return;
+    if (step === 2 && !validateStep2()) return;
+    if (step === 3 && !validateStep3()) return;
+    setStep((s) => Math.min(4, s + 1));
+  };
+
+  const goBack = () => {
+    if (step === 1) {
+      router.push('/cart');
+      return;
+    }
+    setStep((s) => Math.max(1, s - 1));
   };
 
   const fetchShipping = useCallback(async () => {
@@ -269,9 +287,10 @@ export default function CheckoutScreen() {
 
   useEffect(() => {
     const pin = digitsOnly(form.pincode);
-    if (pin.length !== 6 || useSavedAddress) return undefined;
+    if (pin.length !== 6 || step < 2) return undefined;
 
     let cancelled = false;
+    setPinLookupHint('');
     shippingService
       .lookupPincode(pin)
       .then((details) => {
@@ -281,17 +300,20 @@ export default function CheckoutScreen() {
           city: details.city || prev.city,
           state: details.state || prev.state,
         }));
+        setPinLookupHint('City and state were filled from your pincode. You can edit them if needed.');
       })
       .catch(() => {
         if (!cancelled) {
-          toast.error('Could not find city/state for this pincode');
+          setPinLookupHint(
+            'We could not look up this pincode. Please enter your city and state manually.'
+          );
         }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [form.pincode, useSavedAddress]);
+  }, [form.pincode, step]);
 
   const payableTotal = useMemo(() => {
     const ship = shippingCharge == null ? 0 : shippingCharge;
@@ -299,7 +321,7 @@ export default function CheckoutScreen() {
     return Math.max(0, totalAmount - discount + ship);
   }, [totalAmount, shippingCharge, appliedPromo]);
 
-  const validate = () => {
+  const validateStep1 = () => {
     if (!form.name.trim() || form.name.trim().length < 2) {
       toast.error('Please enter your full name');
       return false;
@@ -308,8 +330,12 @@ export default function CheckoutScreen() {
       toast.error('Please enter a valid 10-digit mobile number');
       return false;
     }
-    if (!form.line1.trim()) {
-      toast.error('Please enter your address');
+    return true;
+  };
+
+  const validateStep2 = () => {
+    if (digitsOnly(form.pincode).length !== 6) {
+      toast.error('Please enter a valid 6-digit pincode');
       return false;
     }
     if (!form.city.trim()) {
@@ -320,12 +346,27 @@ export default function CheckoutScreen() {
       toast.error('Please select your state');
       return false;
     }
+    return true;
+  };
+
+  const validateStep3 = () => {
+    if (!form.line1.trim()) {
+      toast.error('Please enter your address');
+      return false;
+    }
     if (digitsOnly(form.pincode).length !== 6) {
       toast.error('Please enter a valid 6-digit pincode');
       return false;
     }
+    if (!form.city.trim() || !form.state.trim()) {
+      toast.error('Please complete city and state');
+      return false;
+    }
     return true;
   };
+
+  const validate = () =>
+    validateStep1() && validateStep2() && validateStep3();
 
   const buildPayload = () => ({
     customer: {
@@ -439,6 +480,126 @@ export default function CheckoutScreen() {
     );
   }
 
+  const renderOrderSummary = () => (
+    <>
+      <div className={styles.summaryItems}>
+        {items.map((item) => (
+          <div key={item.id} className={styles.summaryItem}>
+            <div className={styles.summaryThumb}>
+              {item.image ? <img src={item.image} alt="" /> : <span>No img</span>}
+            </div>
+            <div className={styles.summaryItemInfo}>
+              <p className={styles.summaryItemName}>{item.name}</p>
+              {formatVariantLabel(item) && (
+                <p className={styles.summaryItemMeta}>{formatVariantLabel(item)}</p>
+              )}
+              <div className={styles.summaryItemActions}>
+                <div className={styles.summaryQtyControl}>
+                  <button
+                    type="button"
+                    className={styles.summaryQtyBtn}
+                    onClick={() => updateQuantity(item.id, item.quantity - 1)}
+                    aria-label="Decrease quantity"
+                    disabled={item.quantity <= 1}
+                  >
+                    <Minus size={12} />
+                  </button>
+                  <span className={styles.summaryQtyValue}>{item.quantity}</span>
+                  <button
+                    type="button"
+                    className={styles.summaryQtyBtn}
+                    onClick={() => updateQuantity(item.id, item.quantity + 1)}
+                    aria-label="Increase quantity"
+                  >
+                    <Plus size={12} />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className={styles.summaryRemoveBtn}
+                  onClick={() => removeItem(item.id)}
+                  aria-label={`Remove ${item.name}`}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            </div>
+            <div className={styles.summaryItemPrice}>
+              {formatPrice(item.price * item.quantity)}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {!showPromoField && !appliedPromo ? (
+        <button
+          type="button"
+          className={styles.promoToggle}
+          onClick={() => setShowPromoField(true)}
+        >
+          Enter promo code
+        </button>
+      ) : (
+        <>
+          <div className={styles.promoRow}>
+            <input
+              className={styles.input}
+              placeholder="Promo code"
+              value={promoCode}
+              onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
+              disabled={Boolean(appliedPromo)}
+              autoFocus={showPromoField && !appliedPromo}
+            />
+            {appliedPromo ? (
+              <button type="button" className={styles.promoBtn} onClick={handleRemovePromo}>
+                Remove
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={styles.promoBtn}
+                onClick={handleApplyPromo}
+                disabled={promoApplying}
+              >
+                {promoApplying ? '…' : 'Apply'}
+              </button>
+            )}
+          </div>
+          {appliedPromo && (
+            <p className={styles.promoApplied}>{appliedPromo.message || 'Promo applied'}</p>
+          )}
+        </>
+      )}
+
+      <div className={styles.summaryRow}>
+        <span>Subtotal</span>
+        <span>{formatPrice(totalAmount)}</span>
+      </div>
+      {appliedPromo?.discount_amount > 0 && (
+        <div className={styles.summaryRow}>
+          <span>Discount ({appliedPromo.code})</span>
+          <span>-{formatPrice(appliedPromo.discount_amount)}</span>
+        </div>
+      )}
+      <div className={styles.summaryRow}>
+        <span>Shipping</span>
+        <span>
+          {shippingLoading
+            ? 'Calculating…'
+            : shippingCharge == null
+              ? 'Enter pincode'
+              : shippingCharge === 0
+                ? 'Free'
+                : formatPrice(shippingCharge)}
+        </span>
+      </div>
+      <div className={`${styles.summaryRow} ${styles.summaryTotal}`}>
+        <span>Total</span>
+        <span>{formatPrice(payableTotal)}</span>
+      </div>
+    </>
+  );
+
   if (items.length === 0) {
     return (
       <div className={styles.page}>
@@ -473,370 +634,362 @@ export default function CheckoutScreen() {
             </p>
           </div>
 
-          <form className={styles.layout} onSubmit={handlePlaceOrder}>
-            <div className={styles.formsColumn}>
-              <section className={styles.card}>
-                <h2 className={styles.cardTitle}>Contact details</h2>
-                <div className={styles.formGrid}>
-                  <div className={styles.field}>
-                    <label className={styles.label} htmlFor="co-name">
-                      Full Name
-                    </label>
-                    <input
-                      id="co-name"
-                      className={styles.input}
-                      value={form.name}
-                      onChange={(e) => updateField('name', e.target.value)}
-                      required
-                    />
-                  </div>
-                  <div className={styles.field}>
-                    <label className={styles.label} htmlFor="co-mobile">
-                      Mobile Number
-                    </label>
-                    <div className={styles.phoneRow}>
-                      <span className={styles.phonePrefix}>+91</span>
+          <nav className={styles.stepper} aria-label="Checkout progress">
+            {STEP_LABELS.map((label, i) => {
+              const n = i + 1;
+              const active = step === n;
+              const done = step > n;
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  className={`${styles.stepItem} ${active ? styles.stepItemActive : ''} ${
+                    done ? styles.stepItemDone : ''
+                  }`}
+                  onClick={() => {
+                    if (done) setStep(n);
+                  }}
+                  disabled={!done}
+                  aria-current={active ? 'step' : undefined}
+                >
+                  <span className={styles.stepNum}>{n}</span>
+                  <span className={styles.stepLabel}>{label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <p className={styles.stepMiniSummary}>
+            {totalItems} item{totalItems === 1 ? '' : 's'} · {formatPrice(totalAmount)} subtotal
+            {step < 4 && shippingCharge != null && !shippingLoading
+              ? ` · shipping ${shippingCharge === 0 ? 'free' : formatPrice(shippingCharge)}`
+              : ''}
+          </p>
+
+          <form
+            className={step === 4 ? styles.wizardLayoutFinal : styles.wizardLayout}
+            onSubmit={handlePlaceOrder}
+          >
+            <div className={styles.wizardMain}>
+              {step === 1 && (
+                <section className={styles.card}>
+                  <h2 className={styles.cardTitle}>Step 1 — Contact details</h2>
+                  <div className={styles.formGrid}>
+                    <div className={`${styles.field} ${styles.fullWidth}`}>
+                      <label className={styles.label} htmlFor="co-name">
+                        Full Name
+                      </label>
                       <input
-                        id="co-mobile"
-                        className={`${styles.input} ${styles.phoneInput}`}
-                        inputMode="numeric"
-                        value={form.mobile}
-                        onChange={(e) =>
-                          updateField('mobile', digitsOnly(e.target.value).slice(0, 10))
-                        }
+                        id="co-name"
+                        className={styles.input}
+                        value={form.name}
+                        onChange={(e) => updateField('name', e.target.value)}
+                        autoComplete="name"
                         required
                       />
                     </div>
+                    <div className={`${styles.field} ${styles.fullWidth}`}>
+                      <label className={styles.label} htmlFor="co-mobile">
+                        Mobile Number
+                      </label>
+                      <div className={styles.phoneRow}>
+                        <span className={styles.phonePrefix}>+91</span>
+                        <input
+                          id="co-mobile"
+                          className={`${styles.input} ${styles.phoneInput}`}
+                          inputMode="numeric"
+                          value={form.mobile}
+                          onChange={(e) =>
+                            updateField('mobile', digitsOnly(e.target.value).slice(0, 10))
+                          }
+                          autoComplete="tel"
+                          required
+                        />
+                      </div>
+                    </div>
+                    <div className={`${styles.field} ${styles.fullWidth}`}>
+                      <label className={styles.label} htmlFor="co-email">
+                        Email <span className={styles.optional}>(optional)</span>
+                      </label>
+                      <input
+                        id="co-email"
+                        type="email"
+                        className={styles.input}
+                        value={form.email}
+                        onChange={(e) => updateField('email', e.target.value)}
+                        placeholder="you@example.com"
+                        autoComplete="email"
+                      />
+                    </div>
                   </div>
-                  <div className={`${styles.field} ${styles.fullWidth}`}>
-                    <label className={styles.label} htmlFor="co-email">
-                      Email <span className={styles.optional}>(optional)</span>
-                    </label>
-                    <input
-                      id="co-email"
-                      type="email"
-                      className={styles.input}
-                      value={form.email}
-                      onChange={(e) => updateField('email', e.target.value)}
-                      placeholder="you@example.com"
-                    />
-                  </div>
-                </div>
-              </section>
+                </section>
+              )}
 
-              <section className={styles.card}>
-                <h2 className={styles.cardTitle}>Shipping address</h2>
-                {savedAddress && (
-                  <div className={styles.savedAddressBlock}>
+              {step === 2 && (
+                <section className={styles.card}>
+                  <h2 className={styles.cardTitle}>Step 2 — Delivery location</h2>
+                  {savedAddress && (
+                    <div className={styles.savedAddressBlock}>
+                      <button
+                        type="button"
+                        className={styles.savedAddressQuick}
+                        onClick={selectSavedAddress}
+                      >
+                        <strong>Use saved address</strong>
+                        {formatAddressLines(savedAddress).map((line) => (
+                          <small key={line}>{line}</small>
+                        ))}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.newAddressBtn}
+                        onClick={startNewAddress}
+                      >
+                        <Plus size={16} />
+                        Or enter a new address
+                      </button>
+                    </div>
+                  )}
+                  <div className={styles.formGrid}>
+                    <div className={`${styles.field} ${styles.fullWidth}`}>
+                      <label className={styles.label} htmlFor="co-pincode-step2">
+                        Pincode
+                      </label>
+                      <input
+                        id="co-pincode-step2"
+                        className={styles.input}
+                        inputMode="numeric"
+                        value={form.pincode}
+                        onChange={(e) =>
+                          updateField('pincode', digitsOnly(e.target.value).slice(0, 6))
+                        }
+                        placeholder="6-digit pincode"
+                        required
+                      />
+                    </div>
+                    {pinLookupHint && (
+                      <p className={`${styles.fieldHint} ${styles.fullWidth}`}>{pinLookupHint}</p>
+                    )}
+                    <div className={styles.field}>
+                      <label className={styles.label} htmlFor="co-city-step2">
+                        City
+                      </label>
+                      <input
+                        id="co-city-step2"
+                        className={styles.input}
+                        value={form.city}
+                        onChange={(e) => updateField('city', e.target.value)}
+                        placeholder="City or town"
+                        required
+                      />
+                    </div>
+                    <div className={styles.field}>
+                      <label className={styles.label} htmlFor="co-state-step2">
+                        State
+                      </label>
+                      <select
+                        id="co-state-step2"
+                        className={styles.input}
+                        value={form.state}
+                        onChange={(e) => updateField('state', e.target.value)}
+                        required
+                      >
+                        <option value="">Select state</option>
+                        {INDIAN_STATES.map((state) => (
+                          <option key={state} value={state}>
+                            {state}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {step === 3 && (
+                <section className={styles.card}>
+                  <h2 className={styles.cardTitle}>Step 3 — Shipping address</h2>
+                  <div className={styles.formGrid}>
+                    <div className={`${styles.field} ${styles.fullWidth}`}>
+                      <label className={styles.label} htmlFor="co-line1">
+                        Address Line 1
+                      </label>
+                      <input
+                        id="co-line1"
+                        className={styles.input}
+                        value={form.line1}
+                        onChange={(e) => updateField('line1', e.target.value)}
+                        placeholder="House no., street, area"
+                        required
+                      />
+                    </div>
+                    <div className={`${styles.field} ${styles.fullWidth}`}>
+                      <label className={styles.label} htmlFor="co-line2">
+                        Address Line 2 <span className={styles.optional}>(optional)</span>
+                      </label>
+                      <input
+                        id="co-line2"
+                        className={styles.input}
+                        value={form.line2}
+                        onChange={(e) => updateField('line2', e.target.value)}
+                      />
+                    </div>
+                    <div className={`${styles.field} ${styles.fullWidth}`}>
+                      <label className={styles.label} htmlFor="co-landmark">
+                        Landmark <span className={styles.optional}>(optional)</span>
+                      </label>
+                      <input
+                        id="co-landmark"
+                        className={styles.input}
+                        value={form.landmark}
+                        onChange={(e) => updateField('landmark', e.target.value)}
+                      />
+                    </div>
+                    <div className={`${styles.field} ${styles.fullWidth}`}>
+                      <label className={styles.label} htmlFor="co-pincode-step3">
+                        Pincode
+                      </label>
+                      <input
+                        id="co-pincode-step3"
+                        className={styles.input}
+                        inputMode="numeric"
+                        value={form.pincode}
+                        onChange={(e) =>
+                          updateField('pincode', digitsOnly(e.target.value).slice(0, 6))
+                        }
+                        placeholder="6-digit pincode"
+                        required
+                      />
+                    </div>
+                    <div className={styles.field}>
+                      <label className={styles.label} htmlFor="co-city-step3">
+                        City
+                      </label>
+                      <input
+                        id="co-city-step3"
+                        className={styles.input}
+                        value={form.city}
+                        onChange={(e) => updateField('city', e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div className={styles.field}>
+                      <label className={styles.label} htmlFor="co-state-step3">
+                        State
+                      </label>
+                      <select
+                        id="co-state-step3"
+                        className={styles.input}
+                        value={form.state}
+                        onChange={(e) => updateField('state', e.target.value)}
+                        required
+                      >
+                        <option value="">Select state</option>
+                        {INDIAN_STATES.map((state) => (
+                          <option key={state} value={state}>
+                            {state}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {step === 4 && (
+                <section className={`${styles.card} ${styles.summaryPanel}`}>
+                  <h2 className={styles.cardTitle}>Step 4 — Review &amp; pay</h2>
+                  {renderOrderSummary()}
+                  <h3 className={styles.cardSubTitle}>Payment method</h3>
+                  <div className={styles.payOptions}>
                     <label
                       className={`${styles.payOption} ${
-                        useSavedAddress ? styles.payOptionActive : ''
+                        paymentMethod === 'prepaid' ? styles.payOptionActive : ''
                       }`}
                     >
                       <input
                         type="radio"
-                        name="addressChoice"
-                        checked={useSavedAddress}
-                        onChange={selectSavedAddress}
+                        name="paymentMethod"
+                        checked={paymentMethod === 'prepaid'}
+                        onChange={() => setPaymentMethod('prepaid')}
                       />
                       <span>
-                        <strong>Saved address</strong>
-                        {formatAddressLines(savedAddress).map((line) => (
-                          <small key={line}>{line}</small>
-                        ))}
+                        <strong>Pay Online</strong>
+                        <small>
+                          {paymentConfig?.configured
+                            ? `Secure payment via ${
+                                paymentConfig.provider === 'razorpay' ? 'Razorpay' : 'PayU'
+                              }`
+                            : 'Online gateway not configured yet'}
+                        </small>
                       </span>
                     </label>
-                    <button
-                      type="button"
-                      className={`${styles.newAddressBtn} ${
-                        !useSavedAddress ? styles.newAddressBtnActive : ''
+                    <label
+                      className={`${styles.payOption} ${
+                        paymentMethod === 'cod' ? styles.payOptionActive : ''
                       }`}
-                      onClick={startNewAddress}
-                      aria-pressed={!useSavedAddress}
                     >
-                      <Plus size={16} />
-                      Or enter a new address
-                    </button>
-                  </div>
-                )}
-                {(!savedAddress || !useSavedAddress) && (
-                <div className={styles.formGrid}>
-                  <div className={`${styles.field} ${styles.fullWidth}`}>
-                    <label className={styles.label} htmlFor="co-line1">
-                      Address Line 1
+                      <input
+                        type="radio"
+                        name="paymentMethod"
+                        checked={paymentMethod === 'cod'}
+                        onChange={() => setPaymentMethod('cod')}
+                      />
+                      <span>
+                        <strong>Cash on Delivery</strong>
+                        <small>Pay when your order arrives</small>
+                      </span>
                     </label>
-                    <input
-                      id="co-line1"
-                      className={styles.input}
-                      value={form.line1}
-                      onChange={(e) => updateField('line1', e.target.value)}
-                      placeholder="House no., street, area"
-                      required
-                    />
                   </div>
-                  <div className={`${styles.field} ${styles.fullWidth}`}>
-                    <label className={styles.label} htmlFor="co-line2">
-                      Address Line 2 <span className={styles.optional}>(optional)</span>
-                    </label>
-                    <input
-                      id="co-line2"
-                      className={styles.input}
-                      value={form.line2}
-                      onChange={(e) => updateField('line2', e.target.value)}
-                    />
-                  </div>
-                  <div className={`${styles.field} ${styles.fullWidth}`}>
-                    <label className={styles.label} htmlFor="co-landmark">
-                      Landmark <span className={styles.optional}>(optional)</span>
-                    </label>
-                    <input
-                      id="co-landmark"
-                      className={styles.input}
-                      value={form.landmark}
-                      onChange={(e) => updateField('landmark', e.target.value)}
-                    />
-                  </div>
-                  <div className={`${styles.field} ${styles.fullWidth}`}>
-                    <label className={styles.label} htmlFor="co-pincode">
-                      Pincode
-                    </label>
-                    <input
-                      id="co-pincode"
-                      className={styles.input}
-                      inputMode="numeric"
-                      value={form.pincode}
-                      onChange={(e) =>
-                        updateField('pincode', digitsOnly(e.target.value).slice(0, 6))
+                  <div className={styles.placeOrderWrap}>
+                    <ShopNowButton
+                      as="button"
+                      type="submit"
+                      text={
+                        submitting
+                          ? 'Please wait…'
+                          : paymentMethod === 'cod'
+                            ? 'Place COD Order'
+                            : 'Pay Securely'
                       }
-                      placeholder="6-digit pincode"
-                      required
+                      variant="onLight"
+                      fullWidth
+                      disabled={submitting}
+                      showArrow={!submitting}
                     />
                   </div>
-                  <div className={styles.field}>
-                    <label className={styles.label} htmlFor="co-city">
-                      City
-                    </label>
-                    <input
-                      id="co-city"
-                      className={styles.input}
-                      value={form.city}
-                      onChange={(e) => updateField('city', e.target.value)}
-                      required
-                    />
-                  </div>
-                  <div className={styles.field}>
-                    <label className={styles.label} htmlFor="co-state">
-                      State
-                    </label>
-                    <select
-                      id="co-state"
-                      className={styles.input}
-                      value={form.state}
-                      onChange={(e) => updateField('state', e.target.value)}
-                      required
-                    >
-                      <option value="">Select state</option>
-                      {INDIAN_STATES.map((state) => (
-                        <option key={state} value={state}>
-                          {state}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                )}
-              </section>
+                </section>
+              )}
 
-              <section className={styles.card}>
-                <h2 className={styles.cardTitle}>Payment method</h2>
-                <div className={styles.payOptions}>
-                  <label
-                    className={`${styles.payOption} ${
-                      paymentMethod === 'prepaid' ? styles.payOptionActive : ''
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="paymentMethod"
-                      checked={paymentMethod === 'prepaid'}
-                      onChange={() => setPaymentMethod('prepaid')}
-                    />
-                    <span>
-                      <strong>Pay Online</strong>
-                      <small>
-                        {paymentConfig?.configured
-                          ? `Secure payment via ${
-                              paymentConfig.provider === 'razorpay' ? 'Razorpay' : 'PayU'
-                            }`
-                          : 'Online gateway not configured yet'}
-                      </small>
-                    </span>
-                  </label>
-                  <label
-                    className={`${styles.payOption} ${
-                      paymentMethod === 'cod' ? styles.payOptionActive : ''
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="paymentMethod"
-                      checked={paymentMethod === 'cod'}
-                      onChange={() => setPaymentMethod('cod')}
-                    />
-                    <span>
-                      <strong>Cash on Delivery</strong>
-                      <small>Pay when your order arrives</small>
-                    </span>
-                  </label>
+              {step < 4 && (
+                <div className={styles.wizardNav}>
+                  <button type="button" className={styles.wizardBackBtn} onClick={goBack}>
+                    <ChevronLeft size={18} aria-hidden />
+                    {step === 1 ? 'Back to cart' : 'Back'}
+                  </button>
+                  <ShopNowButton
+                    as="button"
+                    type="button"
+                    text="Next"
+                    variant="onLight"
+                    onClick={goNext}
+                    showArrow
+                  />
                 </div>
-              </section>
+              )}
+
+              {step === 4 && (
+                <div className={styles.wizardNav}>
+                  <button type="button" className={styles.wizardBackBtn} onClick={goBack}>
+                    <ChevronLeft size={18} aria-hidden />
+                    Back
+                  </button>
+                  <Link href="/cart" className={styles.backLinkInline}>
+                    Edit cart
+                  </Link>
+                </div>
+              )}
             </div>
-
-            <aside className={styles.summaryPanel}>
-              <h2 className={styles.summaryTitle}>Order summary</h2>
-
-              <div className={styles.summaryItems}>
-                {items.map((item) => (
-                  <div key={item.id} className={styles.summaryItem}>
-                    <div className={styles.summaryThumb}>
-                      {item.image ? (
-                        <img src={item.image} alt="" />
-                      ) : (
-                        <span>No img</span>
-                      )}
-                    </div>
-                    <div className={styles.summaryItemInfo}>
-                      <p className={styles.summaryItemName}>{item.name}</p>
-                      {formatVariantLabel(item) && (
-                        <p className={styles.summaryItemMeta}>{formatVariantLabel(item)}</p>
-                      )}
-                      <div className={styles.summaryItemActions}>
-                        <div className={styles.summaryQtyControl}>
-                          <button
-                            type="button"
-                            className={styles.summaryQtyBtn}
-                            onClick={() => updateQuantity(item.id, item.quantity - 1)}
-                            aria-label="Decrease quantity"
-                            disabled={item.quantity <= 1}
-                          >
-                            <Minus size={12} />
-                          </button>
-                          <span className={styles.summaryQtyValue}>{item.quantity}</span>
-                          <button
-                            type="button"
-                            className={styles.summaryQtyBtn}
-                            onClick={() => updateQuantity(item.id, item.quantity + 1)}
-                            aria-label="Increase quantity"
-                          >
-                            <Plus size={12} />
-                          </button>
-                        </div>
-                        <button
-                          type="button"
-                          className={styles.summaryRemoveBtn}
-                          onClick={() => removeItem(item.id)}
-                          aria-label={`Remove ${item.name}`}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </div>
-                    <div className={styles.summaryItemPrice}>
-                      {formatPrice(item.price * item.quantity)}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {!showPromoField && !appliedPromo ? (
-                <button
-                  type="button"
-                  className={styles.promoToggle}
-                  onClick={() => setShowPromoField(true)}
-                >
-                  Enter promo code
-                </button>
-              ) : (
-                <>
-                  <div className={styles.promoRow}>
-                    <input
-                      className={styles.input}
-                      placeholder="Promo code"
-                      value={promoCode}
-                      onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
-                      disabled={Boolean(appliedPromo)}
-                      autoFocus={showPromoField && !appliedPromo}
-                    />
-                    {appliedPromo ? (
-                      <button type="button" className={styles.promoBtn} onClick={handleRemovePromo}>
-                        Remove
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className={styles.promoBtn}
-                        onClick={handleApplyPromo}
-                        disabled={promoApplying}
-                      >
-                        {promoApplying ? '…' : 'Apply'}
-                      </button>
-                    )}
-                  </div>
-                  {appliedPromo && (
-                    <p className={styles.promoApplied}>
-                      {appliedPromo.message || 'Promo applied'}
-                    </p>
-                  )}
-                </>
-              )}
-
-              <div className={styles.summaryRow}>
-                <span>Subtotal</span>
-                <span>{formatPrice(totalAmount)}</span>
-              </div>
-              {appliedPromo?.discount_amount > 0 && (
-                <div className={styles.summaryRow}>
-                  <span>Discount ({appliedPromo.code})</span>
-                  <span>-{formatPrice(appliedPromo.discount_amount)}</span>
-                </div>
-              )}
-              <div className={styles.summaryRow}>
-                <span>Shipping</span>
-                <span>
-                  {shippingLoading
-                    ? 'Calculating…'
-                    : shippingCharge == null
-                      ? 'Enter pincode'
-                      : shippingCharge === 0
-                        ? 'Free'
-                        : formatPrice(shippingCharge)}
-                </span>
-              </div>
-              <div className={`${styles.summaryRow} ${styles.summaryTotal}`}>
-                <span>Total</span>
-                <span>{formatPrice(payableTotal)}</span>
-              </div>
-
-              <ShopNowButton
-                as="button"
-                type="submit"
-                text={
-                  submitting
-                    ? 'Please wait…'
-                    : paymentMethod === 'cod'
-                      ? 'Place COD Order'
-                      : 'Pay Securely'
-                }
-                variant="onLight"
-                fullWidth
-                disabled={submitting}
-                showArrow={!submitting}
-              />
-
-              <Link href="/cart" className={styles.backLink}>
-                ← Back to cart
-              </Link>
-            </aside>
           </form>
         </div>
       </main>

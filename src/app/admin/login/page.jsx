@@ -1,13 +1,15 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
 import styles from './login.module.css';
 import authService from '@/lib/services/auth';
 
 export default function AdminLoginPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const nextPath = searchParams.get('next');
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('admin');
   const [loading, setLoading] = useState(false);
@@ -23,7 +25,11 @@ export default function AdminLoginPage() {
       setLoading(true);
       await authService.adminLogin(username, password);
       toast.success('Admin login successful!');
-      router.push('/admin/dashboard');
+      const dest =
+        nextPath && nextPath.startsWith('/admin') && !nextPath.startsWith('/admin/login')
+          ? nextPath
+          : '/admin/dashboard';
+      router.push(dest);
     } catch (err) {
       toast.error(err.message || 'Invalid admin credentials');
     } finally {

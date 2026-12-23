@@ -41,6 +41,49 @@ function resolveAuthToken(url = '', method = 'get') {
   return customerToken;
 }
 
+function handleUnauthorized(config) {
+  if (typeof window === 'undefined') return false;
+
+  const path = String(config?.url || '');
+  if (
+    path.includes('/admin/login') ||
+    path.includes('/otp/send') ||
+    path.includes('/otp/verify')
+  ) {
+    return false;
+  }
+
+  const hadBearer = Boolean(config?.headers?.Authorization);
+  if (!hadBearer) return false;
+
+  const next = encodeURIComponent(window.location.pathname + window.location.search);
+  const tokenUsed = resolveAuthToken(path, config?.method);
+  const adminToken = Cookies.get('admin_token') || Cookies.get('token') || null;
+  const adminSide =
+    path.includes('/admin') || Boolean(tokenUsed && adminToken && tokenUsed === adminToken);
+
+  if (adminSide) {
+    Cookies.remove('admin_token');
+    Cookies.remove('token');
+    if (!window.location.pathname.startsWith('/admin/login')) {
+      window.location.replace(`/admin/login?next=${next}`);
+      return true;
+    }
+  } else {
+    Cookies.remove('customer_token');
+    Cookies.remove('customer_user');
+    Cookies.remove('token');
+    if (
+      !window.location.pathname.startsWith('/account/login') &&
+      !window.location.pathname.startsWith('/admin/login')
+    ) {
+      window.location.replace(`/account/login?next=${next}`);
+      return true;
+    }
+  }
+  return false;
+}
+
 apiClient.interceptors.request.use(
   (config) => {
     const token = resolveAuthToken(config.url || '', config.method);
@@ -55,6 +98,10 @@ apiClient.interceptors.request.use(
 apiClient.interceptors.response.use(
   (response) => response.data,
   (error) => {
+    if (error.response?.status === 401 && handleUnauthorized(error.config)) {
+      return new Promise(() => {});
+    }
+
     const detail = error.response?.data?.detail;
     const message =
       (typeof detail === 'string'
